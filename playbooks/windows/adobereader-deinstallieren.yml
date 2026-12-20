@@ -1,0 +1,86 @@
+---
+- name: Adobe Acrobat Reader deinstallieren
+  hosts: windows_clients
+  gather_facts: false
+
+  pre_tasks:
+    - name: Explizite Geräteauswahl erzwingen
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit | default('') == inventory_hostname
+          - ansible_play_hosts_all | length == 1
+        fail_msg: "Abbruch: Semaphore-Limit muss genau diesem Gerät entsprechen."
+
+    - name: Deinstallation ausdrücklich bestätigen
+      ansible.builtin.assert:
+        that:
+          - adobereader_deinstallation_bestaetigen | default('') | trim | lower == 'ja'
+        fail_msg: "Abbruch: Deinstallation wurde nicht bestätigt."
+
+  tasks:
+    - name: Adobe Acrobat Reader deinstallieren
+      ansible.windows.win_powershell:
+        parameters:
+          UnifiedBestaetigung: "{{ adobe_unified_bestaetigen | default('nein') }}"
+        script: |
+          param(
+              [string]$UnifiedBestaetigung
+          )
+
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+
+          $registry = @(
+              'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+              'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          )
+
+          $products = @(Get-ItemProperty $registry -ErrorAction SilentlyContinue |
+              Where-Object {
+                  $_.Publisher -match '^Adobe' -and
+                  $_.DisplayName -match '^Adobe Acrobat Reader|^Adobe Acrobat( DC)? \(64-bit\)$'
+              })
+
+          if ($products.Count -eq 0) {
+              Write-Output 'Adobe Acrobat Reader ist nicht installiert.'
+              return
+          }
+
+          $unified = @($products | Where-Object {
+              $_.DisplayName -match '^Adobe Acrobat( DC)? \(64-bit\)$'
+          })
+
+          if ($unified.Count -gt 0 -and $UnifiedBestaetigung.Trim() -ne 'ja') {
+              throw 'Gemeinsame Acrobat-Installation erkannt. Zusätzliche Bestätigung erforderlich.'
+          }
+
+          foreach ($product in $products) {
+              $guid = $product.PSChildName
+
+              if ($guid -notmatch '^\{[0-9A-Fa-f-]{36}\}$' -or $product.WindowsInstaller -ne 1) {
+                  throw 'Keine eindeutige MSI-Produktkennung gefunden.'
+              }
+
+              Write-Output "Deinstalliere: $($product.DisplayName)"
+              Write-Output "Version: $($product.DisplayVersion)"
+
+              $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/x $guid /qn /norestart" -Wait -PassThru
+
+              if ($process.ExitCode -notin @(0, 3010)) {
+                  throw "Deinstallation fehlgeschlagen: $($process.ExitCode)"
+              }
+
+              $Ansible.Changed = $true
+
+              if ($process.ExitCode -eq 3010) {
+                  Write-Output 'Neustart erforderlich.'
+              }
+              else {
+                  if (Test-Path $product.PSPath) {
+                      throw 'MSI-Registrierung weiterhin vorhanden.'
+                  }
+              }
+
+              Write-Output 'Deinstallation erfolgreich ausgeführt.'
+          }

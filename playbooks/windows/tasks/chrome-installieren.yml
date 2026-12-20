@@ -1,0 +1,79 @@
+- name: Installierte Chrome-Version ermitteln
+  ansible.windows.win_powershell:
+    script: |
+      $Path = '{{ chrome_programm }}'
+
+      if (Test-Path -LiteralPath $Path) {
+          $Ansible.Result = (Get-Item -LiteralPath $Path).VersionInfo.ProductVersion
+      }
+      else {
+          $Ansible.Result = 'nicht installiert'
+      }
+  register: chrome_pruefung
+  changed_when: false
+
+- name: Installierte Version anzeigen
+  ansible.builtin.debug:
+    msg: "Installierte Chrome-Version: {{ chrome_pruefung.result }}"
+
+- name: Pruefen, ob Installation oder Update erforderlich ist
+  ansible.builtin.set_fact:
+    chrome_update_noetig: >-
+      {{
+        chrome_pruefung.result == 'nicht installiert'
+        or
+        chrome_pruefung.result is version(chrome_version, '<')
+      }}
+
+- name: Chrome-Installer auf Windows kopieren
+  ansible.windows.win_copy:
+    src: "{{ chrome_installer }}"
+    dest: "{{ chrome_ziel }}"
+  when: chrome_update_noetig
+
+- name: Google Chrome installieren oder aktualisieren
+  ansible.windows.win_package:
+    path: "{{ chrome_ziel }}"
+    arguments: /qn /norestart
+    state: present
+  when: chrome_update_noetig
+
+- name: Temporaere Installationsdatei entfernen
+  ansible.windows.win_file:
+    path: "{{ chrome_ziel }}"
+    state: absent
+  when: chrome_update_noetig
+
+- name: Installierte Chrome-Version abschliessend pruefen
+  ansible.windows.win_powershell:
+    script: |
+      $Path = '{{ chrome_programm }}'
+
+      if (Test-Path -LiteralPath $Path) {
+          $Ansible.Result = (Get-Item -LiteralPath $Path).VersionInfo.ProductVersion
+      }
+      else {
+          $Ansible.Result = 'nicht installiert'
+      }
+  register: chrome_endpruefung
+  changed_when: false
+
+- name: Sicherstellen, dass die Zielversion installiert ist
+  ansible.builtin.assert:
+    that:
+      - chrome_endpruefung.result == chrome_version
+    fail_msg: >-
+      FEHLER auf {{ inventory_hostname }}:
+      Chrome-Version {{ chrome_endpruefung.result }},
+      erwartet {{ chrome_version }}.
+    success_msg: >-
+      OK auf {{ inventory_hostname }}:
+      Google Chrome {{ chrome_version }} ist installiert.
+
+- name: Ergebnis anzeigen
+  ansible.builtin.debug:
+    msg: >-
+      Google Chrome auf {{ inventory_hostname }}:
+      vorher {{ chrome_pruefung.result }},
+      nachher {{ chrome_endpruefung.result }},
+      Zielversion {{ chrome_version }}.

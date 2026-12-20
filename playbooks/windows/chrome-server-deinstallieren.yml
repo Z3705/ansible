@@ -1,0 +1,10 @@
+---
+- name: Google Chrome auf Windows-server kontrolliert deinstallieren
+  hosts: windows_servers
+  gather_facts: false
+
+  pre_tasks:
+    - ansible.builtin.import_tasks: tasks/chrome-deinstallation-sicherheit.yml
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/chrome-deinstallieren.yml

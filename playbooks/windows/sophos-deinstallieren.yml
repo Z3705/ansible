@@ -1,0 +1,83 @@
+---
+- name: Sophos Endpoint kontrolliert deinstallieren
+  hosts: windows_servers
+  gather_facts: false
+
+  vars:
+    sophos_uninstaller: 'C:\Program Files\Sophos\Sophos Endpoint Agent\SophosUninstall.exe'
+
+  pre_tasks:
+    - name: Explizite Serverauswahl erzwingen
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit == inventory_hostname
+          - ansible_play_hosts_all | length == 1
+        fail_msg: "Abbruch: Semaphore-Limit muss genau diesem Server entsprechen."
+
+    - name: Deinstallation ausdrücklich bestätigen
+      ansible.builtin.assert:
+        that:
+          - (sophos_deinstallation_bestaetigen | default('NEIN') | trim | upper) == 'JA'
+        fail_msg: "Abbruch: sophos_deinstallation_bestaetigen muss JA sein."
+
+  tasks:
+    - name: Sophos MCS Agent prüfen
+      ansible.windows.win_service_info:
+        name: 'Sophos MCS Agent'
+      register: sophos_status
+
+    - name: Sophos bereits entfernt
+      ansible.builtin.debug:
+        msg: "Sophos auf {{ inventory_hostname }} ist bereits entfernt."
+      when: not sophos_status.exists
+
+    - name: Sophos Endpoint deinstallieren
+      ansible.windows.win_command:
+        argv:
+          - "{{ sophos_uninstaller }}"
+          - --quiet
+      register: sophos_deinstallation
+      failed_when: false
+      when: sophos_status.exists
+
+    - name: Sophos-Uninstaller Rueckgabecode anzeigen
+      ansible.builtin.debug:
+        msg: "Sophos-Uninstaller auf {{ inventory_hostname }}: Exitcode {{ sophos_deinstallation.rc }}"
+      when: sophos_status.exists
+
+    - name: Auf Abschluss der Sophos-Deinstallation warten
+      ansible.windows.win_service_info:
+        name: 'Sophos MCS Agent'
+      register: sophos_nachher
+      until: not sophos_nachher.exists
+      retries: 30
+      delay: 10
+
+    - name: Verbliebene Sophos-Komponenten prüfen
+      ansible.windows.win_powershell:
+        script: |
+          $eintraege = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like 'Sophos*' }
+          $Ansible.Result = @($eintraege | Select-Object -ExpandProperty DisplayName)
+      register: sophos_reste
+      changed_when: false
+
+    - name: Deinstallation kontrollieren
+      ansible.builtin.assert:
+        that:
+          - not sophos_nachher.exists
+          - sophos_reste.result | length == 0
+        fail_msg: >-
+          Sophos auf {{ inventory_hostname }} wurde nicht vollstaendig entfernt.
+          Verbliebene Komponenten: {{ sophos_reste.result | join(', ') }}
+        success_msg: "Sophos auf {{ inventory_hostname }} wurde erfolgreich entfernt."
+
+    - name: Neustart nach Sophos-Deinstallation erforderlich
+      ansible.builtin.debug:
+        msg: >-
+          Sophos wurde auf {{ inventory_hostname }} entfernt.
+          Vor einer erneuten Sophos-Installation muss der Server
+          neu gestartet werden.
+      when: sophos_status.exists and not sophos_nachher.exists
+

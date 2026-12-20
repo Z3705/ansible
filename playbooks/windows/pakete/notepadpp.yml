@@ -1,0 +1,8 @@
+---
+notepadpp_version: '8.9.8.0'
+
+notepadpp_installer: '/srv/softwarepakete/windows/notepadpp/npp.8.9.8.Installer.x64.exe'
+
+notepadpp_ziel: 'C:\Windows\Temp\npp.8.9.8.Installer.x64.exe'
+
+notepadpp_programm: 'C:\Program Files\Notepad++\notepad++.exe'

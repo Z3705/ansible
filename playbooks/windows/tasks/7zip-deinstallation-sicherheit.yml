@@ -1,0 +1,13 @@
+- name: Explizite Zielgeraeteauswahl erzwingen
+  ansible.builtin.assert:
+    that:
+      - ansible_limit is defined
+      - ansible_limit == inventory_hostname
+      - ansible_play_hosts_all | length == 1
+    fail_msg: "Abbruch: Semaphore-Limit muss genau diesem Zielgeraet entsprechen."
+
+- name: Deinstallation ausdruecklich bestaetigen
+  ansible.builtin.assert:
+    that:
+      - (siebenzip_deinstallation_bestaetigen | default('NEIN') | trim | upper) == 'JA'
+    fail_msg: "Abbruch: siebenzip_deinstallation_bestaetigen muss JA sein."

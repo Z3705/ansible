@@ -1,0 +1,74 @@
+---
+- name: Microsoft 365 Apps deinstallieren
+  hosts: windows_clients
+  gather_facts: false
+
+  vars:
+    office_deinstallation_bestaetigen: "NEIN"
+
+  tasks:
+    - name: Sicherheitspruefung
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit == inventory_hostname
+          - ansible_play_hosts_all | length == 1
+          - office_deinstallation_bestaetigen | upper == 'JA'
+        fail_msg: "Deinstallation verweigert. Einzelnen Client als Limit angeben und mit JA bestaetigen."
+
+    - name: Installierte Office-Produkte ermitteln
+      ansible.windows.win_powershell:
+        script: |
+          $pfad = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
+          if (Test-Path $pfad) {
+            $office = Get-ItemProperty $pfad
+            if (($office.ProductReleaseIds -split ',') -contains 'O365BusinessRetail') {
+              $Ansible.Result = $true
+            } else {
+              $Ansible.Result = $false
+            }
+          } else {
+            $Ansible.Result = $false
+          }
+          $Ansible.Changed = $false
+      register: office_status
+
+    - name: Installationsverzeichnis erstellen
+      ansible.windows.win_file:
+        path: C:\Temp\Microsoft365
+        state: directory
+      when: office_status.result | bool
+
+    - name: Office Deployment Tool kopieren
+      ansible.windows.win_copy:
+        src: /srv/softwarepakete/windows/microsoft365/setup.exe
+        dest: C:\Temp\Microsoft365\setup.exe
+      when: office_status.result | bool
+
+    - name: Deinstallationskonfiguration erstellen
+      ansible.windows.win_copy:
+        content: |
+          <Configuration>
+            <Remove>
+              <Product ID="O365BusinessRetail">
+                <Language ID="de-de" />
+              </Product>
+            </Remove>
+            <Display Level="None" AcceptEULA="TRUE" />
+          </Configuration>
+        dest: C:\Temp\Microsoft365\uninstall.xml
+      when: office_status.result | bool
+
+    - name: Microsoft 365 deinstallieren
+      ansible.windows.win_powershell:
+        script: |
+          $prozess = Start-Process -FilePath 'C:\Temp\Microsoft365\setup.exe' -ArgumentList '/configure C:\Temp\Microsoft365\uninstall.xml' -Wait -PassThru
+          if ($prozess.ExitCode -ne 0) {
+            throw "Office-Deinstallation fehlgeschlagen: ExitCode $($prozess.ExitCode)"
+          }
+          $Ansible.Changed = $true
+      when: office_status.result | bool
+
+    - name: Deinstallationsergebnis anzeigen
+      ansible.builtin.debug:
+        msg: "Microsoft-365-Deinstallationslauf auf {{ inventory_hostname }} abgeschlossen. Office war zuvor installiert: {{ office_status.result | bool }}"

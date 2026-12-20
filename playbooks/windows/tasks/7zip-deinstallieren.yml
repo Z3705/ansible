@@ -1,0 +1,32 @@
+- name: 7-Zip-Installation pruefen
+  ansible.windows.win_stat:
+    path: "{{ siebenzip_uninstaller }}"
+  register: siebenzip_vorher
+
+- name: 7-Zip bereits entfernt
+  ansible.builtin.debug:
+    msg: "7-Zip auf {{ inventory_hostname }} ist bereits entfernt."
+  when: not siebenzip_vorher.stat.exists
+
+- name: 7-Zip deinstallieren
+  ansible.windows.win_command:
+    argv:
+      - "{{ siebenzip_uninstaller }}"
+      - /S
+  when: siebenzip_vorher.stat.exists
+
+- name: Auf Abschluss der Deinstallation warten
+  ansible.windows.win_stat:
+    path: "{{ siebenzip_uninstaller }}"
+  register: siebenzip_nachher
+  until: not siebenzip_nachher.stat.exists
+  retries: 12
+  delay: 5
+  changed_when: false
+
+- name: Deinstallation kontrollieren
+  ansible.builtin.assert:
+    that:
+      - not siebenzip_nachher.stat.exists
+    fail_msg: "7-Zip auf {{ inventory_hostname }} ist noch vorhanden."
+    success_msg: "7-Zip auf {{ inventory_hostname }} wurde entfernt."

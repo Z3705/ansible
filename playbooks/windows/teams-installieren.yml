@@ -1,0 +1,78 @@
+---
+- name: Microsoft Teams installieren oder aktualisieren
+  hosts: windows_clients
+  gather_facts: false
+
+  tasks:
+    - name: Microsoft Teams installieren oder aktualisieren
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+
+          $folder = 'C:\Windows\Temp\Ansible'
+          $installer = Join-Path $folder 'teamsbootstrapper.exe'
+          $url = 'https://go.microsoft.com/fwlink/?linkid=2243204'
+
+          $old = Get-AppxProvisionedPackage -Online |
+              Where-Object {
+                  $_.DisplayName -eq 'MSTeams'
+              } |
+              Sort-Object { [version]$_.Version } -Descending |
+              Select-Object -First 1
+
+          if ($old) {
+              Write-Output "Vorhandene Version: $($old.Version)"
+          }
+          else {
+              Write-Output 'Microsoft Teams ist noch nicht bereitgestellt.'
+          }
+
+          New-Item -Path $folder -ItemType Directory -Force | Out-Null
+
+          try {
+              Write-Output 'Lade aktuellen Microsoft Teams Bootstrapper herunter.'
+
+              Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+
+              $signature = Get-AuthenticodeSignature $installer
+
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+                  throw 'Microsoft-Signaturprüfung fehlgeschlagen.'
+              }
+
+              Write-Output 'Microsoft-Signatur erfolgreich überprüft.'
+
+              $output = & $installer -p 2>&1
+              $exitCode = $LASTEXITCODE
+
+              Write-Output ($output | Out-String)
+
+              if ($exitCode -ne 0) {
+                  throw "Teams-Installation fehlgeschlagen: $exitCode"
+              }
+
+              $new = Get-AppxProvisionedPackage -Online |
+                  Where-Object {
+                      $_.DisplayName -eq 'MSTeams'
+                  } |
+                  Sort-Object { [version]$_.Version } -Descending |
+                  Select-Object -First 1
+
+              if (-not $new) {
+                  throw 'Microsoft Teams wurde nicht bereitgestellt.'
+              }
+
+              Write-Output "Bereitgestellte Version: $($new.Version)"
+
+              if (-not $old -or $old.Version -ne $new.Version) {
+                  $Ansible.Changed = $true
+                  Write-Output 'Microsoft Teams wurde installiert oder aktualisiert.'
+              }
+              else {
+                  Write-Output 'Microsoft Teams war bereits in dieser Version vorhanden.'
+              }
+          }
+          finally {
+              Remove-Item $installer -Force -ErrorAction SilentlyContinue
+          }

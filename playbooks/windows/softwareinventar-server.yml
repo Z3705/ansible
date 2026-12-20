@@ -1,0 +1,7 @@
+---
+- name: Windows-server - Softwareinventar
+  hosts: windows_servers
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/softwareinventar.yml

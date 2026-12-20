@@ -1,0 +1,50 @@
+- name: Notepad++-Installation in der Registry pruefen
+  ansible.windows.win_powershell:
+    script: |
+      $eintraege = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue
+      $notepad = @($eintraege | Where-Object { $_.DisplayName -like 'Notepad++*' })
+      $Ansible.Result = $notepad.Count
+  register: notepadpp_vorher
+  changed_when: false
+
+- name: Notepad++ bereits entfernt
+  ansible.builtin.debug:
+    msg: "Notepad++ auf {{ inventory_hostname }} ist bereits entfernt."
+  when: notepadpp_vorher.result | int == 0
+
+- name: Notepad++ mit PowerShell deinstallieren
+  ansible.windows.win_powershell:
+    script: |
+      $pfad = 'C:\Program Files\Notepad++\uninstall.exe'
+
+      if (-not (Test-Path -LiteralPath $pfad)) {
+        throw "Notepad++-Uninstaller nicht gefunden: $pfad"
+      }
+
+      $prozess = Start-Process -FilePath $pfad -ArgumentList '/S' -Wait -PassThru
+
+      if ($prozess.ExitCode -ne 0) {
+        throw "Notepad++-Deinstallation fehlgeschlagen. ExitCode: $($prozess.ExitCode)"
+      }
+
+      $Ansible.Result = "Uninstaller beendet mit ExitCode 0"
+  when: notepadpp_vorher.result | int > 0
+
+- name: Auf Entfernung des Registry-Eintrags warten
+  ansible.windows.win_powershell:
+    script: |
+      $eintraege = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue
+      $notepad = @($eintraege | Where-Object { $_.DisplayName -like 'Notepad++*' })
+      $Ansible.Result = $notepad.Count
+  register: notepadpp_nachher
+  until: notepadpp_nachher.result | int == 0
+  retries: 12
+  delay: 5
+  changed_when: false
+
+- name: Deinstallation kontrollieren
+  ansible.builtin.assert:
+    that:
+      - notepadpp_nachher.result | int == 0
+    fail_msg: "Notepad++ auf {{ inventory_hostname }} ist weiterhin registriert."
+    success_msg: "Notepad++ auf {{ inventory_hostname }} wurde entfernt."

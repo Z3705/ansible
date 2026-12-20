@@ -1,0 +1,13 @@
+---
+- name: Notepad++ auf Windows-client kontrolliert deinstallieren
+  hosts: windows_clients
+  gather_facts: false
+
+  vars:
+    notepadpp_uninstaller: 'C:\Program Files\Notepad++\uninstall.exe'
+
+  pre_tasks:
+    - ansible.builtin.import_tasks: tasks/notepadpp-deinstallation-sicherheit.yml
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/notepadpp-deinstallieren.yml

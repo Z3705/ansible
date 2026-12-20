@@ -1,0 +1,62 @@
+---
+- name: Sophos Endpoint installieren oder pruefen
+  hosts: windows_servers
+  gather_facts: false
+
+  vars_files:
+    - pakete/sophos.yml
+
+  tasks:
+    - name: Sophos MCS Agent pruefen
+      ansible.windows.win_service_info:
+        name: "{{ sophos_mcs_dienst }}"
+      register: sophos_vorher
+
+    - name: Sophos-Installationsstatus anzeigen
+      ansible.builtin.debug:
+        msg: >-
+          Sophos auf {{ inventory_hostname }}:
+          {{ 'bereits vorhanden' if sophos_vorher.exists else 'nicht installiert' }}
+
+    - name: Sophos-Installer auf Windows kopieren
+      ansible.windows.win_copy:
+        src: "{{ sophos_installer }}"
+        dest: "{{ sophos_ziel }}"
+      when: not sophos_vorher.exists
+
+    - name: Sophos installieren
+      ansible.windows.win_command:
+        argv:
+          - "{{ sophos_ziel }}"
+          - --quiet
+      register: sophos_installation
+      when: not sophos_vorher.exists
+
+    - name: Temporaeren Sophos-Installer entfernen
+      ansible.windows.win_file:
+        path: "{{ sophos_ziel }}"
+        state: absent
+      register: sophos_bereinigung
+      until: sophos_bereinigung is succeeded
+      retries: 30
+      delay: 20
+      when: not sophos_vorher.exists
+
+    - name: Sophos MCS Agent abschliessend pruefen
+      ansible.windows.win_service_info:
+        name: "{{ sophos_mcs_dienst }}"
+      register: sophos_nachher
+
+    - name: Sophos-Dienst kontrollieren
+      ansible.builtin.assert:
+        that:
+          - sophos_nachher.exists
+          - sophos_nachher.services[0].state == 'started'
+        fail_msg: "Sophos MCS Agent auf {{ inventory_hostname }} fehlt oder laeuft nicht."
+        success_msg: "Sophos MCS Agent auf {{ inventory_hostname }} laeuft."
+
+    - name: Ergebnis anzeigen
+      ansible.builtin.debug:
+        msg: >-
+          Sophos auf {{ inventory_hostname }}:
+          {{ 'bereits installiert, keine Aenderung' if sophos_vorher.exists else 'Installation ausgefuehrt' }}.

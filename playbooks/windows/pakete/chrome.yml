@@ -1,0 +1,8 @@
+---
+chrome_version: '155.0.8059.80'
+
+chrome_installer: '/srv/softwarepakete/windows/chrome/GoogleChromeStandaloneEnterprise64.msi'
+
+chrome_ziel: 'C:\Windows\Temp\GoogleChromeStandaloneEnterprise64.msi'
+
+chrome_programm: 'C:\Program Files\Google\Chrome\Application\chrome.exe'

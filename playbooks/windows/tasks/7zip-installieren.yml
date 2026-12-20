@@ -1,0 +1,79 @@
+- name: Installierte 7-Zip-Version ermitteln
+  ansible.windows.win_powershell:
+    script: |
+      $Path = '{{ siebenzip_programm }}'
+
+      if (Test-Path -LiteralPath $Path) {
+          $Ansible.Result = (Get-Item -LiteralPath $Path).VersionInfo.ProductVersion
+      }
+      else {
+          $Ansible.Result = 'nicht installiert'
+      }
+  register: siebenzip_pruefung
+  changed_when: false
+
+- name: Installierte Version anzeigen
+  ansible.builtin.debug:
+    msg: "Installierte Version: {{ siebenzip_pruefung.result }}"
+
+- name: Pruefen, ob Installation oder Update erforderlich ist
+  ansible.builtin.set_fact:
+    siebenzip_update_noetig: >-
+      {{
+        siebenzip_pruefung.result == 'nicht installiert'
+        or
+        siebenzip_pruefung.result is version(siebenzip_version, '<')
+      }}
+
+- name: Installationsdatei auf Windows kopieren
+  ansible.windows.win_copy:
+    src: "{{ siebenzip_installer }}"
+    dest: "{{ siebenzip_ziel }}"
+  when: siebenzip_update_noetig
+
+- name: 7-Zip installieren oder aktualisieren
+  ansible.windows.win_package:
+    path: "{{ siebenzip_ziel }}"
+    arguments: /S
+    state: present
+  when: siebenzip_update_noetig
+
+- name: Temporaere Installationsdatei entfernen
+  ansible.windows.win_file:
+    path: "{{ siebenzip_ziel }}"
+    state: absent
+  when: siebenzip_update_noetig
+
+- name: Installierte Version abschliessend pruefen
+  ansible.windows.win_powershell:
+    script: |
+      $Path = '{{ siebenzip_programm }}'
+
+      if (Test-Path -LiteralPath $Path) {
+          $Ansible.Result = (Get-Item -LiteralPath $Path).VersionInfo.ProductVersion
+      }
+      else {
+          $Ansible.Result = 'nicht installiert'
+      }
+  register: siebenzip_endpruefung
+  changed_when: false
+
+- name: Sicherstellen, dass die Zielversion installiert ist
+  ansible.builtin.assert:
+    that:
+      - siebenzip_endpruefung.result == siebenzip_version
+    fail_msg: >-
+      FEHLER auf {{ inventory_hostname }}:
+      Installierte Version {{ siebenzip_endpruefung.result }},
+      erwartet {{ siebenzip_version }}.
+    success_msg: >-
+      OK auf {{ inventory_hostname }}:
+      7-Zip {{ siebenzip_version }} ist installiert.
+
+- name: Ergebnis anzeigen
+  ansible.builtin.debug:
+    msg: >-
+      7-Zip auf {{ inventory_hostname }}:
+      vorher {{ siebenzip_pruefung.result }},
+      nachher {{ siebenzip_endpruefung.result }},
+      Zielversion {{ siebenzip_version }}.

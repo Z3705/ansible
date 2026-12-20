@@ -1,0 +1,4 @@
+---
+sophos_installer: '/srv/softwarepakete/windows/sophos/SophosSetup.exe'
+sophos_ziel: 'C:\Windows\Temp\SophosSetup.exe'
+sophos_mcs_dienst: 'Sophos MCS Agent'

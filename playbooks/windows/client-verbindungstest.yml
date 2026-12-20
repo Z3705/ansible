@@ -1,0 +1,13 @@
+---
+- name: Windows-Client-Verbindung testen
+  hosts: windows_clients
+  gather_facts: false
+
+  tasks:
+    - name: WinRM-Verbindung pruefen
+      ansible.windows.win_ping:
+      register: verbindungstest
+
+    - name: Verbindungsergebnis anzeigen
+      ansible.builtin.debug:
+        msg: "WinRM-Verbindung zu {{ inventory_hostname }} erfolgreich: {{ verbindungstest.ping }}"

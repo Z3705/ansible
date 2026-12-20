@@ -1,0 +1,27 @@
+
+# Ansible
+*.retry
+.vault_pass
+.vault_password
+vault-password.txt
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*~
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,10 @@
+---
+- name: 7-Zip auf Windows-Clients installieren oder aktualisieren
+  hosts: windows_clients
+  gather_facts: false
+
+  vars_files:
+    - pakete/7zip.yml
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/7zip-installieren.yml

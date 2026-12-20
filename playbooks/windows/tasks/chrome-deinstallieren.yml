@@ -1,0 +1,148 @@
+
+---
+- name: Google Chrome Installationen ermitteln
+  ansible.windows.win_powershell:
+    script: |
+      $eintraege = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue
+      $chrome = @($eintraege | Where-Object { $_.DisplayName -eq 'Google Chrome' })
+      $Ansible.Result = @(
+        foreach ($eintrag in $chrome) {
+          @{
+            name = $eintrag.DisplayName
+            version = $eintrag.DisplayVersion
+            produkt_id = $eintrag.PSChildName
+            msi = ($eintrag.WindowsInstaller -eq 1 -and $eintrag.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$')
+            uninstall = $eintrag.UninstallString
+            quiet_uninstall = $eintrag.QuietUninstallString
+          }
+        }
+      )
+      $Ansible.Changed = $false
+  register: chrome_vorher
+  changed_when: false
+
+- name: Erkannte Chrome-Installationen anzeigen
+  ansible.builtin.debug:
+    var: chrome_vorher.result
+
+- name: Mehrdeutige Chrome-Installation verhindern
+  ansible.builtin.assert:
+    that:
+      - chrome_vorher.result | length <= 1
+    fail_msg: "Mehrere systemweite Chrome-Installationen gefunden. Deinstallation abgebrochen."
+
+- name: Google Chrome MSI deinstallieren
+  ansible.windows.win_package:
+    product_id: "{{ chrome_vorher.result[0].produkt_id }}"
+    state: absent
+  when:
+    - chrome_vorher.result | length == 1
+    - chrome_vorher.result[0].msi | bool
+
+- name: Google Chrome EXE-Installation deinstallieren
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $eintraege = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue
+      $chrome = @($eintraege | Where-Object { $_.DisplayName -eq 'Google Chrome' })
+
+      if ($chrome.Count -ne 1) {
+        throw 'Chrome-Installation nicht eindeutig.'
+      }
+
+      $befehl = $chrome[0].UninstallString
+
+      if ($befehl -notmatch '^\s*"([^"]+)"\s*(.*)$') {
+        throw 'Chrome-Deinstallationsbefehl hat ein unbekanntes Format.'
+      }
+
+      $setup = $Matches[1]
+      $argumente = $Matches[2]
+
+      $erlaubtePfade = @(
+        "$env:ProgramFiles\Google\Chrome\Application\",
+        "${env:ProgramFiles(x86)}\Google\Chrome\Application\"
+      )
+
+      $setup = [System.IO.Path]::GetFullPath($setup)
+      $gueltig = $false
+
+      foreach ($pfad in $erlaubtePfade) {
+        if ($setup.StartsWith($pfad, [System.StringComparison]::OrdinalIgnoreCase)) {
+          $gueltig = $true
+        }
+      }
+
+      if (-not $gueltig -or (Split-Path $setup -Leaf) -ne 'setup.exe' -or -not (Test-Path -LiteralPath $setup -PathType Leaf)) {
+        throw 'Chrome-Deinstallationsprogramm fehlt oder liegt ausserhalb der erlaubten Pfade.'
+      }
+
+      $signatur = Get-AuthenticodeSignature -FilePath $setup
+
+      if ($signatur.Status -ne 'Valid' -or $signatur.SignerCertificate.Subject -notmatch 'CN=Google (LLC|Inc)') {
+        throw 'Google-Signatur des Deinstallationsprogramms konnte nicht bestaetigt werden.'
+      }
+
+      $prozess = Start-Process -FilePath $setup -ArgumentList '--uninstall --system-level --force-uninstall' -Wait -PassThru
+
+      if ($prozess.ExitCode -ne 0) {
+        throw "Chrome-Deinstallation fehlgeschlagen. Exitcode: $($prozess.ExitCode)"
+      }
+
+      $Ansible.Changed = $true
+  when:
+    - chrome_vorher.result | length == 1
+    - not (chrome_vorher.result[0].msi | bool)
+
+- name: Entfernung von Google Chrome kontrollieren
+  ansible.windows.win_powershell:
+    script: |
+      $eintraege = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue
+      $chrome = @($eintraege | Where-Object { $_.DisplayName -eq 'Google Chrome' })
+
+      $dateien = @(
+        "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+        "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
+      )
+
+      $vorhanden = @($dateien | Where-Object { Test-Path -LiteralPath $_ })
+
+      $Ansible.Result = @{
+        registry = $chrome.Count
+        programmdateien = $vorhanden
+      }
+
+      $Ansible.Changed = $false
+  register: chrome_nachher
+  until:
+    - chrome_nachher.result.registry | int == 0
+    - chrome_nachher.result.programmdateien | length == 0
+  retries: 12
+  delay: 5
+  changed_when: false
+
+- name: Benutzerbezogene Chrome-Installationen suchen
+  ansible.windows.win_powershell:
+    script: |
+      $profile = Get-CimInstance Win32_UserProfile | Where-Object { -not $_.Special -and $_.LocalPath }
+
+      $Ansible.Result = @(
+        foreach ($profil in $profile) {
+          $datei = Join-Path $profil.LocalPath 'AppData\Local\Google\Chrome\Application\chrome.exe'
+
+          if (Test-Path -LiteralPath $datei) {
+            $datei
+          }
+        }
+      )
+
+      $Ansible.Changed = $false
+  register: chrome_benutzer
+  changed_when: false
+
+- name: Verbliebene benutzerbezogene Installationen melden
+  ansible.builtin.assert:
+    that:
+      - chrome_benutzer.result | length == 0
+    fail_msg: "Benutzerbezogene Chrome-Installationen weiterhin vorhanden: {{ chrome_benutzer.result | join(', ') }}"
+    success_msg: "Keine Chrome-Installation an den geprueften Standardpfaden vorhanden."

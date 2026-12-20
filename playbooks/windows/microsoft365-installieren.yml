@@ -1,0 +1,72 @@
+---
+- name: Microsoft 365 Apps installieren
+  hosts: windows_clients
+  gather_facts: false
+
+  tasks:
+    - name: Installierte Office-Konfiguration auslesen
+      ansible.windows.win_powershell:
+        script: |
+          $pfad = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
+          if (Test-Path $pfad) {
+            $office = Get-ItemProperty $pfad
+            [PSCustomObject]@{
+              Produkte = $office.ProductReleaseIds
+              Sprache = $office.ClientCulture
+              Architektur = $office.Platform
+            }
+          }
+      register: office_status
+      changed_when: false
+
+    - name: Vorhandene Office-Konfiguration anzeigen
+      ansible.builtin.debug:
+        var: office_status.output
+
+    - name: Pruefen, ob Microsoft 365 bereits passend installiert ist
+      ansible.builtin.set_fact:
+        office_bereits_installiert: >-
+          {{
+            office_status.output | length > 0
+            and 'O365BusinessRetail' in (office_status.output[0].Produkte | default(''))
+            and (office_status.output[0].Sprache | default('')) == 'de-de'
+            and (office_status.output[0].Architektur | default('')) == 'x64'
+          }}
+
+    - name: Installationsverzeichnis erstellen
+      ansible.windows.win_file:
+        path: C:\Temp\Microsoft365
+        state: directory
+      when: not office_bereits_installiert
+
+    - name: Office Deployment Tool kopieren
+      ansible.windows.win_copy:
+        src: /srv/softwarepakete/windows/microsoft365/setup.exe
+        dest: C:\Temp\Microsoft365\setup.exe
+      when: not office_bereits_installiert
+
+    - name: Office-Konfiguration kopieren
+      ansible.windows.win_copy:
+        src: /srv/softwarepakete/windows/microsoft365/configuration.xml
+        dest: C:\Temp\Microsoft365\configuration.xml
+      when: not office_bereits_installiert
+
+    - name: Microsoft 365 installieren
+      ansible.windows.win_powershell:
+        script: |
+          $prozess = Start-Process -FilePath 'C:\Temp\Microsoft365\setup.exe' -ArgumentList '/configure C:\Temp\Microsoft365\configuration.xml' -Wait -PassThru
+          if ($prozess.ExitCode -ne 0) {
+            throw "Office-Installation fehlgeschlagen: ExitCode $($prozess.ExitCode)"
+          }
+          $Ansible.Changed = $true
+      when: not office_bereits_installiert
+
+    - name: Installationsergebnis anzeigen
+      ansible.builtin.debug:
+        msg: >-
+          {% if office_bereits_installiert %}
+          Microsoft 365 ist auf {{ inventory_hostname }} bereits passend installiert.
+          Keine Installation erforderlich.
+          {% else %}
+          Microsoft-365-Installationsprogramm auf {{ inventory_hostname }} erfolgreich beendet.
+          {% endif %}

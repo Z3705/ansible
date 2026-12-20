@@ -1,0 +1,17 @@
+---
+- name: Windows-Verbindung testen
+  hosts: windows_servers
+  gather_facts: false
+
+  tasks:
+    - name: WinRM-Verbindung prüfen
+      ansible.windows.win_ping:
+
+    - name: Windows-Hostname abfragen
+      ansible.windows.win_command: hostname
+      register: hostname_result
+      changed_when: false
+
+    - name: Hostnamen anzeigen
+      ansible.builtin.debug:
+        var: hostname_result.stdout

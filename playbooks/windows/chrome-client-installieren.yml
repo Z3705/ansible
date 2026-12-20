@@ -1,0 +1,10 @@
+---
+- name: chrome auf Windows-client installieren oder aktualisieren
+  hosts: windows_clients
+  gather_facts: false
+
+  vars_files:
+    - pakete/chrome.yml
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/chrome-installieren.yml

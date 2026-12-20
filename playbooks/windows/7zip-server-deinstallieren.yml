@@ -1,0 +1,13 @@
+---
+- name: 7-Zip auf Windows-server kontrolliert deinstallieren
+  hosts: windows_servers
+  gather_facts: false
+
+  vars:
+    siebenzip_uninstaller: 'C:\Program Files\7-Zip\Uninstall.exe'
+
+  pre_tasks:
+    - ansible.builtin.import_tasks: tasks/7zip-deinstallation-sicherheit.yml
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/7zip-deinstallieren.yml

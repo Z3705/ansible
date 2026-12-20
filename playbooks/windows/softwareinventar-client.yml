@@ -1,0 +1,7 @@
+---
+- name: Windows-client - Softwareinventar
+  hosts: windows_clients
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/softwareinventar.yml

@@ -1,0 +1,58 @@
+---
+- name: AnyDesk installieren oder aktualisieren
+  hosts: windows_clients
+  gather_facts: false
+
+  tasks:
+    - name: Temporäres Installationsverzeichnis erstellen
+      ansible.windows.win_file:
+        path: C:\Windows\Temp\Ansible
+        state: directory
+
+    - name: Aktuelle AnyDesk-Version herunterladen
+      ansible.windows.win_get_url:
+        url: https://download.anydesk.com/AnyDesk.exe
+        dest: C:\Windows\Temp\Ansible\AnyDesk.exe
+        force: true
+
+    - name: AnyDesk installieren oder aktualisieren
+      ansible.windows.win_powershell:
+        script: |
+          $installer = 'C:\Windows\Temp\Ansible\AnyDesk.exe'
+          $target = 'C:\Program Files (x86)\AnyDesk'
+          $signature = Get-AuthenticodeSignature $installer
+
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'AnyDesk') {
+              throw 'AnyDesk-Signaturprüfung fehlgeschlagen'
+          }
+
+          $installed = Join-Path $target 'AnyDesk.exe'
+
+          if (Test-Path $installed) {
+              $old = [version](Get-Item $installed).VersionInfo.FileVersionRaw
+              $new = [version](Get-Item $installer).VersionInfo.FileVersionRaw
+
+              if ($old -ge $new) {
+                  $Ansible.Changed = $false
+                  Write-Output "AnyDesk ist bereits aktuell: $old"
+                  return
+              }
+          }
+
+          $process = Start-Process -FilePath $installer -ArgumentList "--install `"$target`" --silent --create-shortcuts --create-desktop-icon" -Wait -PassThru
+
+          if ($process.ExitCode -ne 0) {
+              throw "Installation fehlgeschlagen: $($process.ExitCode)"
+          }
+
+          if (-not (Test-Path $installed)) {
+              throw 'AnyDesk wurde nicht gefunden'
+          }
+
+          Write-Output "Installierte Version: $((Get-Item $installed).VersionInfo.FileVersion)"
+          $Ansible.Changed = $true
+
+    - name: Installationsdatei entfernen
+      ansible.windows.win_file:
+        path: C:\Windows\Temp\Ansible\AnyDesk.exe
+        state: absent

@@ -1,0 +1,61 @@
+---
+- name: TeamViewer installieren oder aktualisieren
+  hosts: windows_clients
+  gather_facts: false
+
+  tasks:
+    - name: Temporäres Installationsverzeichnis erstellen
+      ansible.windows.win_file:
+        path: C:\Windows\Temp\Ansible
+        state: directory
+
+    - name: Aktuelle TeamViewer-Version herunterladen
+      ansible.windows.win_get_url:
+        url: https://download.teamviewer.com/download/TeamViewer_Setup_x64.exe
+        dest: C:\Windows\Temp\Ansible\TeamViewer_Setup.exe
+        force: true
+
+    - name: TeamViewer installieren oder aktualisieren
+      ansible.windows.win_powershell:
+        script: |
+          $installer = 'C:\Windows\Temp\Ansible\TeamViewer_Setup.exe'
+          $installed = 'C:\Program Files\TeamViewer\TeamViewer.exe'
+          $legacy = 'C:\Program Files (x86)\TeamViewer\TeamViewer.exe'
+          $signature = Get-AuthenticodeSignature $installer
+
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'TeamViewer') {
+              throw 'TeamViewer-Signaturprüfung fehlgeschlagen'
+          }
+
+          if (Test-Path $legacy) {
+              throw 'TeamViewer 32-Bit vorhanden. Architekturwechsel erforderlich.'
+          }
+
+          if (Test-Path $installed) {
+              $old = (Get-Item $installed).VersionInfo.FileVersionRaw
+              $new = (Get-Item $installer).VersionInfo.FileVersionRaw
+
+              if ($old -ge $new) {
+                  $Ansible.Changed = $false
+                  Write-Output "TeamViewer ist bereits aktuell: $old"
+                  return
+              }
+          }
+
+          $process = Start-Process -FilePath $installer -ArgumentList '/S /ACCEPTEULA=1' -Wait -PassThru
+
+          if ($process.ExitCode -ne 0) {
+              throw "Installation fehlgeschlagen: $($process.ExitCode)"
+          }
+
+          if (-not (Test-Path $installed)) {
+              throw 'TeamViewer wurde nicht gefunden.'
+          }
+
+          $Ansible.Changed = $true
+          Write-Output "Installierte Version: $((Get-Item $installed).VersionInfo.FileVersion)"
+
+    - name: Installationsdatei entfernen
+      ansible.windows.win_file:
+        path: C:\Windows\Temp\Ansible\TeamViewer_Setup.exe
+        state: absent

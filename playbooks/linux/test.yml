@@ -1,0 +1,14 @@
+---
+- name: Linux-Verbindung testen
+  hosts: linux
+  gather_facts: false
+
+  tasks:
+    - name: Hostnamen abfragen
+      ansible.builtin.command: hostname
+      register: hostname_result
+      changed_when: false
+
+    - name: Hostnamen anzeigen
+      ansible.builtin.debug:
+        var: hostname_result.stdout

@@ -1,0 +1,88 @@
+---
+- name: Microsoft Teams deinstallieren
+  hosts: windows_clients
+  gather_facts: false
+
+  pre_tasks:
+    - name: Explizite Geräteauswahl erzwingen
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit | default('') == inventory_hostname
+          - ansible_play_hosts_all | length == 1
+        fail_msg: "Abbruch: Semaphore-Limit muss genau diesem Gerät entsprechen."
+
+    - name: Deinstallation ausdrücklich bestätigen
+      ansible.builtin.assert:
+        that:
+          - teams_deinstallation_bestaetigen | default('') | trim | lower == 'ja'
+        fail_msg: "Abbruch: Deinstallation wurde nicht bestätigt."
+
+  tasks:
+    - name: Microsoft Teams deinstallieren
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+
+          $folder = 'C:\Windows\Temp\Ansible'
+          $installer = Join-Path $folder 'teamsbootstrapper.exe'
+          $url = 'https://go.microsoft.com/fwlink/?linkid=2243204'
+
+          $installed = @(Get-AppxPackage -AllUsers -Name MSTeams)
+
+          $provisioned = @(Get-AppxProvisionedPackage -Online |
+              Where-Object {
+                  $_.DisplayName -eq 'MSTeams'
+              })
+
+          if ($installed.Count -eq 0 -and $provisioned.Count -eq 0) {
+              Write-Output 'Microsoft Teams ist nicht installiert.'
+              return
+          }
+
+          New-Item -Path $folder -ItemType Directory -Force | Out-Null
+
+          try {
+              Write-Output 'Lade aktuellen Microsoft Teams Bootstrapper herunter.'
+
+              Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+
+              $signature = Get-AuthenticodeSignature $installer
+
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+                  throw 'Microsoft-Signaturprüfung fehlgeschlagen.'
+              }
+
+              Write-Output 'Microsoft-Signatur erfolgreich überprüft.'
+
+              Get-Process -Name 'ms-teams' -ErrorAction SilentlyContinue |
+                  Stop-Process -Force
+
+              $output = & $installer -x 2>&1
+              $exitCode = $LASTEXITCODE
+
+              Write-Output ($output | Out-String)
+
+              if ($exitCode -ne 0) {
+                  throw "Teams-Deinstallation fehlgeschlagen: $exitCode"
+              }
+
+              $remaining = @(Get-AppxPackage -AllUsers -Name MSTeams)
+
+              $remainingProvisioned = @(Get-AppxProvisionedPackage -Online |
+                  Where-Object {
+                      $_.DisplayName -eq 'MSTeams'
+                  })
+
+              if ($remaining.Count -gt 0 -or $remainingProvisioned.Count -gt 0) {
+                  throw 'Microsoft Teams wurde nicht vollständig entfernt.'
+              }
+
+              $Ansible.Changed = $true
+
+              Write-Output 'Microsoft Teams wurde erfolgreich deinstalliert.'
+          }
+          finally {
+              Remove-Item $installer -Force -ErrorAction SilentlyContinue
+          }

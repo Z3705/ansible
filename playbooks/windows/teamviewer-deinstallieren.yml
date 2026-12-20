@@ -1,0 +1,57 @@
+---
+- name: TeamViewer deinstallieren
+  hosts: windows_clients
+  gather_facts: false
+
+  pre_tasks:
+    - name: Explizite Geräteauswahl erzwingen
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit | default('') == inventory_hostname
+          - ansible_play_hosts_all | length == 1
+        fail_msg: "Abbruch: Semaphore-Limit muss genau diesem Gerät entsprechen."
+
+    - name: Deinstallation ausdrücklich bestätigen
+      ansible.builtin.assert:
+        that:
+          - teamviewer_deinstallation_bestaetigen | default('') | trim | lower == 'ja'
+        fail_msg: "Abbruch: Deinstallation wurde nicht bestätigt."
+
+  tasks:
+    - name: TeamViewer mit PowerShell deinstallieren
+      ansible.windows.win_powershell:
+        script: |
+          $paths = @(
+              'C:\Program Files\TeamViewer',
+              'C:\Program Files (x86)\TeamViewer'
+          )
+
+          $installed = $paths | Where-Object {
+              Test-Path (Join-Path $_ 'TeamViewer.exe')
+          } | Select-Object -First 1
+
+          if (-not $installed) {
+              $Ansible.Changed = $false
+              Write-Output 'TeamViewer ist nicht installiert.'
+              return
+          }
+
+          $exe = Join-Path $installed 'uninstall.exe'
+
+          if (-not (Test-Path $exe)) {
+              throw 'Deinstallationsprogramm fehlt.'
+          }
+
+          $process = Start-Process -FilePath $exe -ArgumentList '/S' -Wait -PassThru
+
+          if ($process.ExitCode -ne 0) {
+              throw "Deinstallation fehlgeschlagen: $($process.ExitCode)"
+          }
+
+          if (Test-Path (Join-Path $installed 'TeamViewer.exe')) {
+              throw 'TeamViewer wurde nicht vollständig entfernt.'
+          }
+
+          $Ansible.Changed = $true
+          Write-Output 'TeamViewer wurde deinstalliert.'

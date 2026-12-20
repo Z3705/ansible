@@ -1,0 +1,10 @@
+---
+- name: notepadpp auf Windows-client installieren oder aktualisieren
+  hosts: windows_clients
+  gather_facts: false
+
+  vars_files:
+    - pakete/notepadpp.yml
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/notepadpp-installieren.yml

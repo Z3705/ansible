@@ -1,0 +1,123 @@
+---
+- name: Adobe Acrobat Reader installieren oder aktualisieren
+  hosts: windows_clients
+  gather_facts: false
+
+  tasks:
+    - name: Adobe Acrobat Reader installieren oder aktualisieren
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+          $api = 'https://rdc.adobe.io/reader'
+          $key = 'dc-get-adobereader-cdn'
+
+          $productsUrl = "$api/products?lang=mui&site=enterprise&os=Windows%2011&api_key=$key"
+
+          $products = Invoke-RestMethod -Uri $productsUrl
+
+          $product = $products.products.reader |
+              Where-Object {
+                  $_.displayName -match 'Windows-64bit$'
+              } |
+              Sort-Object { [version]$_.version } -Descending |
+              Select-Object -First 1
+
+          if (-not $product) {
+              throw 'Keine Adobe Reader 64-Bit-Version gefunden.'
+          }
+
+          $version = [version]$product.version
+
+          Write-Output "Verfügbare Version: $version"
+
+          $readerPaths = @(
+              'C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe',
+              'C:\Program Files\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe'
+          )
+
+          $installed = $readerPaths |
+              Where-Object { Test-Path $_ } |
+              Select-Object -First 1
+
+          if ($installed) {
+              $old = (Get-Item $installed).VersionInfo.FileVersionRaw
+
+              Write-Output "Installierte Version: $old"
+
+              if ($old -ge $version) {
+                  Write-Output 'Adobe Acrobat ist bereits aktuell.'
+                  return
+              }
+          }
+
+          $name = [uri]::EscapeDataString($product.displayName)
+
+          $downloadApi = "$api/downloadUrl?name=$name&os=Windows%2011&site=enterprise&lang=mui&api_key=$key"
+
+          $download = Invoke-RestMethod -Uri $downloadApi
+
+          $url = $download.downloadURL
+
+          if (-not $url) {
+              throw 'Keine Adobe-Download-Adresse erhalten.'
+          }
+
+          $uri = [uri]$url
+
+          if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '^ardownload[0-9]*\.adobe\.com$') {
+              throw "Nicht zugelassene Download-Adresse: $url"
+          }
+
+          $folder = 'C:\Windows\Temp\Ansible'
+          $installer = Join-Path $folder 'AdobeReader.exe'
+
+          New-Item -Path $folder -ItemType Directory -Force | Out-Null
+
+          try {
+              Write-Output "Download: $url"
+
+              Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+
+              $signature = Get-AuthenticodeSignature $installer
+
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Adobe') {
+                  throw 'Adobe-Signaturprüfung fehlgeschlagen.'
+              }
+
+              Write-Output 'Adobe-Signatur erfolgreich überprüft.'
+
+              $process = Start-Process -FilePath $installer -ArgumentList '-sfx_nu /sAll /rs /msi EULA_ACCEPT=YES' -Wait -PassThru
+
+              if ($process.ExitCode -notin @(0, 3010)) {
+                  throw "Installation fehlgeschlagen: $($process.ExitCode)"
+              }
+
+              $installed = $readerPaths |
+                  Where-Object { Test-Path $_ } |
+                  Select-Object -First 1
+
+              if (-not $installed) {
+                  throw 'Adobe Acrobat Reader wurde nicht gefunden.'
+              }
+
+              $new = (Get-Item $installed).VersionInfo.FileVersionRaw
+
+              if ($new -lt $version -and $process.ExitCode -ne 3010) {
+                  throw "Installierte Version $new entspricht nicht der erwarteten Version $version."
+              }
+
+              $Ansible.Changed = $true
+
+              Write-Output "Installierte Version: $new"
+
+              if ($process.ExitCode -eq 3010) {
+                  Write-Output 'Neustart erforderlich.'
+              }
+          }
+          finally {
+              Remove-Item $installer -Force -ErrorAction SilentlyContinue
+          }
